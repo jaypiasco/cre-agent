@@ -1,0 +1,62 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: CRE-Agent FastAPI backend on AWS Lambda (Container Image + Function URL)
+
+Parameters:
+  LlmProvider:
+    Type: String
+    Default: mock
+    AllowedValues:
+      - mock
+      - gemini
+      - openai
+      - anthropic
+    Description: Default LLM provider (mock enables zero-cost demos with UI BYOK)
+  GeminiApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional Google Gemini API key
+  LangfusePublicKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional Langfuse Cloud public key
+  LangfuseSecretKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Optional Langfuse Cloud secret key
+  LangfuseHost:
+    Type: String
+    Default: https://cloud.langfuse.com
+    Description: Langfuse host URL
+
+Resources:
+  CreAgentApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      PackageType: Image
+      Architectures:
+        - x86_64
+      MemorySize: 1024
+      Timeout: 60
+      Environment:
+        Variables:
+          LLM_PROVIDER: !Ref LlmProvider
+          GEMINI_API_KEY: !Ref GeminiApiKey
+          LANGFUSE_PUBLIC_KEY: !Ref LangfusePublicKey
+          LANGFUSE_SECRET_KEY: !Ref LangfuseSecretKey
+          LANGFUSE_HOST: !Ref LangfuseHost
+      FunctionUrlConfig:
+        # FastAPI CORSMiddleware handles CORS headers; keep Function URL CORS disabled to avoid duplicate headers.
+        AuthType: NONE
+    Metadata:
+      Dockerfile: Dockerfile
+      DockerContext: .
+      DockerTag: python3.13-v1
+
+Outputs:
+  CreAgentApiUrl:
+    Description: Public HTTPS Function URL for the CRE-Agent FastAPI backend
+    Value: !GetAtt CreAgentApiFunctionUrl.FunctionUrl
