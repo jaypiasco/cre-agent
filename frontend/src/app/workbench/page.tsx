@@ -4,7 +4,6 @@ import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowRight,
   CheckCircle2,
   Copy,
   Download,
@@ -49,12 +48,18 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LlmModeFloating } from "@/components/llm-mode-floating";
 import { OnboardingModal } from "@/components/onboarding-modal";
+import { WorkbenchCarousel } from "@/components/workbench-carousel";
 import {
   analyzeInvoicePdf,
   exportYardiInvoice,
   fetchChartOfAccounts,
   fetchHealth,
+  ServiceUnreachableError,
 } from "@/lib/api";
+import {
+  buildMockYardiExport,
+  getMockInvoiceAnalysis,
+} from "@/lib/mock-invoices";
 import type {
   ChartOfAccountsEntry,
   InvoiceAnalysisResponse,
@@ -66,7 +71,7 @@ import type {
 interface SamplePreset {
   id: string;
   label: string;
-  tag: string;
+  summary: string;
   filename: string;
   path: string;
 }
@@ -83,28 +88,28 @@ const SAMPLE_PRESETS: SamplePreset[] = [
   {
     id: "hvac",
     label: "HVAC · Apex",
-    tag: "Text · Valid",
+    summary: "Chiller maintenance & refrigerant line items mapped to GL 6100.",
     filename: "hvac_apex_inv_88412.pdf",
     path: "/samples/hvac_apex_inv_88412.pdf",
   },
   {
     id: "roofing",
     label: "Roofing · Summit",
-    tag: "Text · Valid",
+    summary: "Membrane & flashing repair invoice routed to GL 6200.",
     filename: "roofing_summit_scr_4419.pdf",
     path: "/samples/roofing_summit_scr_4419.pdf",
   },
   {
     id: "scanned",
     label: "Scanned · GreenView",
-    tag: "Vision · Review",
+    summary: "Scanned landscaping PDF processed through vision extraction.",
     filename: "landscaping_greenview_scanned.pdf",
     path: "/samples/landscaping_greenview_scanned.pdf",
   },
   {
     id: "math-error",
     label: "Math Error · Metro Utility",
-    tag: "Mismatch · Review",
+    summary: "Municipal utility bill with a stated vs. computed variance.",
     filename: "utility_math_error_sample.pdf",
     path: "/samples/utility_math_error_sample.pdf",
   },
@@ -170,6 +175,10 @@ export default function CreWorkbenchPage() {
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [mockFlowConfirmed, setMockFlowConfirmed] = useState<boolean>(false);
+  const [pendingMockFallback, setPendingMockFallback] = useState<
+    Array<{ entryId: string; filename: string }> | null
+  >(null);
 
   const [analysis, setAnalysis] = useState<InvoiceAnalysisResponse | null>(null);
   const [queue, setQueue] = useState<QueuedInvoice[]>([]);
@@ -314,6 +323,7 @@ export default function CreWorkbenchPage() {
       return;
     }
     setErrorMsg(null);
+    setPendingMockFallback(null);
     setExportResult(null);
     setHumanApproved(false);
     setBatchId(defaultBatchId());
@@ -331,6 +341,8 @@ export default function CreWorkbenchPage() {
     setActiveFilename(newEntries[0].filename);
     setAnalysis(null);
 
+    const unreachableEntries: Array<{ entryId: string; filename: string }> = [];
+
     for (let i = 0; i < files.length; i += 1) {
       const file = files[i];
       const entryId = newEntries[i].id;
@@ -338,6 +350,23 @@ export default function CreWorkbenchPage() {
       setQueue((prev) =>
         prev.map((q) => (q.id === entryId ? { ...q, status: "analyzing" } : q))
       );
+
+      if (mockFlowConfirmed) {
+        const result = getMockInvoiceAnalysis(file.name);
+        const nextStatus =
+          result.validation.status === "VALID" ? "valid" : "needs_review";
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.id === entryId ? { ...q, status: nextStatus, analysis: result } : q
+          )
+        );
+        if (activeQueueIdRef.current === entryId) {
+          setErrorMsg(null);
+          setAnalysis(result);
+          setSelectedGlCode(result.gl_recommendation.gl_code);
+        }
+        continue;
+      }
 
       try {
         const result = await analyzeInvoicePdf(file, llmConfig);
@@ -354,6 +383,25 @@ export default function CreWorkbenchPage() {
           setSelectedGlCode(result.gl_recommendation.gl_code);
         }
       } catch (err) {
+        if (err instanceof ServiceUnreachableError) {
+          unreachableEntries.push({ entryId, filename: file.name });
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === entryId
+                ? {
+                    ...q,
+                    status: "error",
+                    error: "The n8n cloud server has expired.",
+                  }
+                : q
+            )
+          );
+          if (activeQueueIdRef.current === entryId) {
+            setAnalysis(null);
+            setErrorMsg(null);
+          }
+          continue;
+        }
         const message =
           err instanceof Error ? err.message : "Failed to analyze invoice PDF.";
         setQueue((prev) =>
@@ -368,9 +416,48 @@ export default function CreWorkbenchPage() {
       }
     }
 
+    if (unreachableEntries.length > 0) {
+      setPendingMockFallback(unreachableEntries);
+    }
+
     setAnalyzingFilename("");
     setIsAnalyzing(false);
-  }, [llmConfig]);
+  }, [llmConfig, mockFlowConfirmed]);
+
+  const handleConfirmMockFlow = useCallback(() => {
+    const items = pendingMockFallback;
+    if (!items || items.length === 0) return;
+
+    setMockFlowConfirmed(true);
+    setPendingMockFallback(null);
+    setErrorMsg(null);
+
+    const resultsById = new Map<string, InvoiceAnalysisResponse>();
+    for (const item of items) {
+      resultsById.set(item.entryId, getMockInvoiceAnalysis(item.filename));
+    }
+
+    setQueue((prev) =>
+      prev.map((q) => {
+        const result = resultsById.get(q.id);
+        if (!result) return q;
+        const nextStatus =
+          result.validation.status === "VALID" ? "valid" : "needs_review";
+        return { ...q, status: nextStatus, analysis: result, error: undefined };
+      })
+    );
+
+    const target =
+      items.find((item) => item.entryId === activeQueueIdRef.current) ?? items[0];
+    const targetResult = resultsById.get(target.entryId);
+    if (targetResult) {
+      activeQueueIdRef.current = target.entryId;
+      setActiveQueueId(target.entryId);
+      setActiveFilename(target.filename);
+      setAnalysis(targetResult);
+      setSelectedGlCode(targetResult.gl_recommendation.gl_code);
+    }
+  }, [pendingMockFallback]);
 
   const runAnalysis = useCallback(
     async (file: File) => {
@@ -437,20 +524,35 @@ export default function CreWorkbenchPage() {
     setErrorMsg(null);
     setIsExporting(true);
 
+    const payload = {
+      batch_id: batchId.trim() || defaultBatchId(),
+      vendor_name: analysis.invoice.vendor_name,
+      invoice_number: analysis.invoice.invoice_number,
+      invoice_date: analysis.invoice.invoice_date,
+      property_address: analysis.invoice.property_address,
+      gl_code: selectedGlEntry.gl_code,
+      gl_account_name: selectedGlEntry.account_name,
+      amount_due: analysis.invoice.amount_due,
+      human_approved: humanApproved,
+      approved_by: approvedBy.trim() || "ap_reviewer",
+      langfuse_trace_id: analysis.trace_id,
+    };
+
     try {
-      const res = await exportYardiInvoice({
-        batch_id: batchId.trim() || defaultBatchId(),
-        vendor_name: analysis.invoice.vendor_name,
-        invoice_number: analysis.invoice.invoice_number,
-        invoice_date: analysis.invoice.invoice_date,
-        property_address: analysis.invoice.property_address,
-        gl_code: selectedGlEntry.gl_code,
-        gl_account_name: selectedGlEntry.account_name,
-        amount_due: analysis.invoice.amount_due,
-        human_approved: humanApproved,
-        approved_by: approvedBy.trim() || "ap_reviewer",
-        langfuse_trace_id: analysis.trace_id,
-      });
+      let res: YardiExportResponse;
+      if (mockFlowConfirmed) {
+        res = buildMockYardiExport(payload);
+      } else {
+        try {
+          res = await exportYardiInvoice(payload);
+        } catch (err) {
+          if (err instanceof ServiceUnreachableError) {
+            res = buildMockYardiExport(payload);
+          } else {
+            throw err;
+          }
+        }
+      }
 
       setExportResult(res);
       if (activeQueueId) {
@@ -583,51 +685,37 @@ export default function CreWorkbenchPage() {
                 </span>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {SAMPLE_PRESETS.map((preset) => {
-                  const isReviewSample = preset.tag.includes("Review");
-                  return (
-                    <div
-                      key={preset.id}
-                      className="flex items-stretch overflow-hidden rounded border border-hairline bg-limestone transition-colors hover:border-blueprint-border"
+                {SAMPLE_PRESETS.map((preset) => (
+                  <div
+                    key={preset.id}
+                    className="flex items-stretch overflow-hidden rounded border border-hairline bg-limestone transition-colors hover:border-blueprint-border"
+                  >
+                    <button
+                      type="button"
+                      disabled={isAnalyzing}
+                      onClick={() => void handleSampleClick(preset)}
+                      className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 text-left transition-colors hover:bg-stone-surface/70 disabled:pointer-events-none disabled:opacity-50"
                     >
-                      <button
-                        type="button"
-                        disabled={isAnalyzing}
-                        onClick={() => void handleSampleClick(preset)}
-                        className="flex min-w-0 flex-1 flex-col items-start gap-1.5 px-3 py-2.5 text-left transition-colors hover:bg-stone-surface/70 disabled:pointer-events-none disabled:opacity-50"
-                      >
-                        <span className="flex w-full min-w-0 items-center gap-1.5">
-                          <FileText
-                            className="h-3.5 w-3.5 shrink-0 text-blueprint"
-                            aria-hidden="true"
-                          />
-                          <span className="truncate text-xs font-medium text-ink">
-                            {preset.label}
-                          </span>
-                        </span>
-                        <span
-                          className={`inline-flex rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] ${
-                            isReviewSample
-                              ? "border-ochre-border bg-ochre-tint text-ochre"
-                              : "border-blueprint-border bg-blueprint-tint text-blueprint"
-                          }`}
-                        >
-                          {preset.tag}
-                        </span>
-                      </button>
-                      <a
-                        href={preset.path}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={`Preview or download ${preset.filename}`}
-                        aria-label={`Preview or download ${preset.filename}`}
-                        className="flex shrink-0 items-center border-l border-hairline px-2.5 text-slate-muted transition-colors hover:bg-stone-surface hover:text-ink"
-                      >
-                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    </div>
-                  );
-                })}
+                      <FileText
+                        className="h-3.5 w-3.5 shrink-0 text-blueprint"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-xs font-medium text-ink">
+                        {preset.label}
+                      </span>
+                    </button>
+                    <a
+                      href={preset.path}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`Preview or download ${preset.filename}`}
+                      aria-label={`Preview or download ${preset.filename}`}
+                      className="flex shrink-0 items-center border-l border-hairline px-2.5 text-slate-muted transition-colors hover:bg-stone-surface hover:text-ink"
+                    >
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -739,6 +827,50 @@ export default function CreWorkbenchPage() {
           </CardContent>
         </Card>
 
+        {pendingMockFallback && pendingMockFallback.length > 0 && (
+          <Alert className="rounded-lg border-ochre-border bg-ochre-tint text-ochre shadow-none">
+            <AlertTriangle className="h-4 w-4 text-ochre" aria-hidden="true" />
+            <AlertTitle className="text-sm font-semibold">
+              The n8n cloud server has expired
+            </AlertTitle>
+            <AlertDescription className="mt-1 space-y-3 text-xs leading-relaxed">
+              <p>
+                The live n8n cloud endpoint is unavailable. Confirm below to
+                run{" "}
+                {pendingMockFallback.length === 1 ? (
+                  <span className="font-mono font-medium" translate="no">
+                    {pendingMockFallback[0].filename}
+                  </span>
+                ) : (
+                  <span className="font-medium tabular-nums">
+                    {pendingMockFallback.length} queued invoices
+                  </span>
+                )}{" "}
+                through the local mock flow instead.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleConfirmMockFlow}
+                  className="h-8 rounded bg-blueprint px-3.5 text-xs font-medium text-white shadow-none hover:bg-blueprint-hover"
+                >
+                  Run Mock Flow Instead
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPendingMockFallback(null)}
+                  className="h-8 rounded border-ochre-border bg-white px-3 text-xs font-medium text-ink shadow-none hover:bg-limestone"
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </AlertDescription>
+          </Alert>
+        )}
+
         {errorMsg && (
           <Alert
             variant="destructive"
@@ -751,73 +883,11 @@ export default function CreWorkbenchPage() {
         )}
 
         {!analysis && !isAnalyzing && (
-          <Card className="overflow-hidden rounded-lg border border-hairline bg-white shadow-none">
-            <CardHeader className="border-b border-hairline pb-4">
-              <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-blueprint">
-                02 / Awaiting Invoice
-              </p>
-              <CardTitle className="mt-1 font-serif text-2xl font-normal tracking-[-0.015em] text-ink">
-                Select a sample invoice or upload a PDF to begin.
-              </CardTitle>
-              <CardDescription className="text-sm text-slate-muted">
-                Once loaded, the deterministic Decimal math gate and GL coding
-                panel will appear here for human-in-the-loop review.
-              </CardDescription>
-            </CardHeader>
-            <div className="grid grid-cols-1 divide-y divide-hairline md:grid-cols-2 md:divide-x md:divide-y-0">
-              <div className="flex flex-col justify-between gap-4 bg-limestone/60 px-6 py-5">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex rounded border border-blueprint-border bg-blueprint-tint px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-blueprint">
-                      Valid Pass
-                    </span>
-                    <span className="text-sm font-medium text-ink">
-                      HVAC · Apex
-                    </span>
-                  </div>
-                  <p className="text-xs leading-relaxed text-slate-muted">
-                    Inspect a clean native PDF extraction where line items,
-                    subtotal, and tax reconcile to the penny.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={isAnalyzing}
-                  onClick={() => void handleSampleClick(SAMPLE_PRESETS[0])}
-                  className="inline-flex w-fit items-center gap-1.5 rounded border border-hairline bg-white px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-blueprint transition-colors hover:border-blueprint-border hover:bg-blueprint-tint/50 disabled:pointer-events-none disabled:opacity-50"
-                >
-                  Run HVAC sample
-                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                </button>
-              </div>
-
-              <div className="flex flex-col justify-between gap-4 bg-limestone/60 px-6 py-5">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex rounded border border-ochre-border bg-ochre-tint px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ochre">
-                      Needs Review
-                    </span>
-                    <span className="text-sm font-medium text-ink">
-                      Math Error · Metro Utility
-                    </span>
-                  </div>
-                  <p className="text-xs leading-relaxed text-slate-muted">
-                    See how the deterministic Decimal gate catches a stated vs.
-                    computed variance before Yardi export.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={isAnalyzing}
-                  onClick={() => void handleSampleClick(SAMPLE_PRESETS[3])}
-                  className="inline-flex w-fit items-center gap-1.5 rounded border border-hairline bg-white px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-ochre transition-colors hover:border-ochre-border hover:bg-ochre-tint/50 disabled:pointer-events-none disabled:opacity-50"
-                >
-                  Run variance sample
-                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </Card>
+          <WorkbenchCarousel
+            presets={SAMPLE_PRESETS}
+            disabled={isAnalyzing}
+            onSelect={(preset) => void handleSampleClick(preset)}
+          />
         )}
 
         {analysis && (
