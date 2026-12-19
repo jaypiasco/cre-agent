@@ -4,6 +4,7 @@ import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Copy,
   Download,
@@ -572,39 +573,62 @@ export default function CreWorkbenchPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 pt-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="mr-1 font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-slate-muted">
-                Samples:
-              </span>
-              {SAMPLE_PRESETS.map((preset) => (
-                <div
-                  key={preset.id}
-                  className="inline-flex h-8 items-center overflow-hidden rounded border border-hairline bg-limestone"
-                >
-                  <button
-                    type="button"
-                    disabled={isAnalyzing}
-                    onClick={() => void handleSampleClick(preset)}
-                    className="inline-flex h-full items-center gap-2 px-2.5 text-xs font-medium text-ink transition-colors hover:bg-stone-surface disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    <FileText className="h-3.5 w-3.5 text-blueprint" aria-hidden="true" />
-                    <span>{preset.label}</span>
-                    <span className="rounded border border-hairline bg-white px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-slate-muted">
-                      {preset.tag}
-                    </span>
-                  </button>
-                  <a
-                    href={preset.path}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={`Preview or download ${preset.filename}`}
-                    aria-label={`Preview or download ${preset.filename}`}
-                    className="inline-flex h-full items-center border-l border-hairline px-2 text-slate-muted transition-colors hover:bg-stone-surface hover:text-ink"
-                  >
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                  </a>
-                </div>
-              ))}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-slate-muted">
+                  Quick-Load Samples
+                </span>
+                <span className="hidden font-mono text-[10px] uppercase tracking-[0.1em] text-slate-muted sm:inline">
+                  Click to analyze · Eye to preview PDF
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {SAMPLE_PRESETS.map((preset) => {
+                  const isReviewSample = preset.tag.includes("Review");
+                  return (
+                    <div
+                      key={preset.id}
+                      className="flex items-stretch overflow-hidden rounded border border-hairline bg-limestone transition-colors hover:border-blueprint-border"
+                    >
+                      <button
+                        type="button"
+                        disabled={isAnalyzing}
+                        onClick={() => void handleSampleClick(preset)}
+                        className="flex min-w-0 flex-1 flex-col items-start gap-1.5 px-3 py-2.5 text-left transition-colors hover:bg-stone-surface/70 disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        <span className="flex w-full min-w-0 items-center gap-1.5">
+                          <FileText
+                            className="h-3.5 w-3.5 shrink-0 text-blueprint"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate text-xs font-medium text-ink">
+                            {preset.label}
+                          </span>
+                        </span>
+                        <span
+                          className={`inline-flex rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] ${
+                            isReviewSample
+                              ? "border-ochre-border bg-ochre-tint text-ochre"
+                              : "border-blueprint-border bg-blueprint-tint text-blueprint"
+                          }`}
+                        >
+                          {preset.tag}
+                        </span>
+                      </button>
+                      <a
+                        href={preset.path}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Preview or download ${preset.filename}`}
+                        aria-label={`Preview or download ${preset.filename}`}
+                        className="flex shrink-0 items-center border-l border-hairline px-2.5 text-slate-muted transition-colors hover:bg-stone-surface hover:text-ink"
+                      >
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      </a>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             <label
@@ -727,20 +751,73 @@ export default function CreWorkbenchPage() {
         )}
 
         {!analysis && !isAnalyzing && (
-          <div className="rounded-lg border border-hairline bg-stone-surface px-6 py-12 text-center">
-            <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-blueprint">
-              Awaiting Invoice
-            </p>
-            <h2 className="mt-2 font-serif text-2xl font-normal text-ink">
-              Select a sample invoice or upload a PDF to begin.
-            </h2>
-            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-slate-muted">
-              Try <strong className="font-medium text-ink">HVAC · Apex</strong> for a clean{" "}
-              <span className="font-mono">VALID</span> pass, or{" "}
-              <strong className="font-medium text-ink">Math Error · Metro Utility</strong> to
-              inspect how the Decimal gate flags a variance.
-            </p>
-          </div>
+          <Card className="overflow-hidden rounded-lg border border-hairline bg-white shadow-none">
+            <CardHeader className="border-b border-hairline pb-4">
+              <p className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-blueprint">
+                02 / Awaiting Invoice
+              </p>
+              <CardTitle className="mt-1 font-serif text-2xl font-normal tracking-[-0.015em] text-ink">
+                Select a sample invoice or upload a PDF to begin.
+              </CardTitle>
+              <CardDescription className="text-sm text-slate-muted">
+                Once loaded, the deterministic Decimal math gate and GL coding
+                panel will appear here for human-in-the-loop review.
+              </CardDescription>
+            </CardHeader>
+            <div className="grid grid-cols-1 divide-y divide-hairline md:grid-cols-2 md:divide-x md:divide-y-0">
+              <div className="flex flex-col justify-between gap-4 bg-limestone/60 px-6 py-5">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex rounded border border-blueprint-border bg-blueprint-tint px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-blueprint">
+                      Valid Pass
+                    </span>
+                    <span className="text-sm font-medium text-ink">
+                      HVAC · Apex
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-slate-muted">
+                    Inspect a clean native PDF extraction where line items,
+                    subtotal, and tax reconcile to the penny.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isAnalyzing}
+                  onClick={() => void handleSampleClick(SAMPLE_PRESETS[0])}
+                  className="inline-flex w-fit items-center gap-1.5 rounded border border-hairline bg-white px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-blueprint transition-colors hover:border-blueprint-border hover:bg-blueprint-tint/50 disabled:pointer-events-none disabled:opacity-50"
+                >
+                  Run HVAC sample
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex flex-col justify-between gap-4 bg-limestone/60 px-6 py-5">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex rounded border border-ochre-border bg-ochre-tint px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ochre">
+                      Needs Review
+                    </span>
+                    <span className="text-sm font-medium text-ink">
+                      Math Error · Metro Utility
+                    </span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-slate-muted">
+                    See how the deterministic Decimal gate catches a stated vs.
+                    computed variance before Yardi export.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isAnalyzing}
+                  onClick={() => void handleSampleClick(SAMPLE_PRESETS[3])}
+                  className="inline-flex w-fit items-center gap-1.5 rounded border border-hairline bg-white px-3 py-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-ochre transition-colors hover:border-ochre-border hover:bg-ochre-tint/50 disabled:pointer-events-none disabled:opacity-50"
+                >
+                  Run variance sample
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </Card>
         )}
 
         {analysis && (
