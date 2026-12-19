@@ -104,7 +104,7 @@ cd frontend && npm run lint && npm run build
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for step-by-step deployment instructions:
 
-- **FastAPI Backend**: AWS App Runner (via Amazon ECR)
+- **FastAPI Backend**: AWS Lambda (Container Image + Function URL via Amazon ECR)
 - **Next.js Frontend**: Vercel
 - **Observability**: Langfuse Cloud
 
@@ -131,8 +131,9 @@ cre-agent/
 │   ├── test_validator.py        # Arithmetic & validation edge-case tests
 │   └── test_api.py              # FastAPI endpoint & HITL gate tests
 ├── docs/
-│   ├── DEPLOYMENT.md            # AWS App Runner + Vercel deployment guide
+│   ├── DEPLOYMENT.md            # AWS Lambda + Vercel deployment guide
 │   └── diagrams/                # Architecture diagram (HTML + SVG)
 ├── Dockerfile
-└── docker-compose.yml
+├── docker-compose.yml
+└── template.yaml                # AWS SAM template (Lambda + Function URL)
 ```
