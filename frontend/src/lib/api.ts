@@ -15,14 +15,29 @@ const N8N_WEBHOOK_URL = (
   process.env.NEXT_PUBLIC_N8N_WEBHOOK_URL || ""
 ).replace(/\/$/, "");
 
+export class ServiceUnreachableError extends Error {
+  public readonly url: string;
+  public readonly isN8nCloud: boolean;
+
+  constructor(url: string) {
+    const isN8nCloud = /n8n\.cloud/i.test(url);
+    super(
+      isN8nCloud
+        ? "The n8n cloud server has expired."
+        : `Could not reach CRE-Agent service (${url}).`
+    );
+    this.name = "ServiceUnreachableError";
+    this.url = url;
+    this.isN8nCloud = isN8nCloud;
+  }
+}
+
 async function safeFetch(url: string, init?: RequestInit): Promise<Response> {
   try {
     return await fetch(url, init);
   } catch (err) {
     if (err instanceof TypeError) {
-      throw new Error(
-        `Could not reach CRE-Agent service (${url}). Please verify the backend or n8n webhook is running and reachable.`
-      );
+      throw new ServiceUnreachableError(url);
     }
     throw err;
   }
@@ -79,7 +94,12 @@ export async function analyzeInvoicePdf(
     headers,
     body: formData,
   });
-  if (!res.ok) throw new Error(await parseError(res));
+  if (!res.ok) {
+    if (/n8n\.cloud/i.test(targetUrl) && (res.status === 404 || res.status >= 500)) {
+      throw new ServiceUnreachableError(targetUrl);
+    }
+    throw new Error(await parseError(res));
+  }
   return res.json();
 }
 

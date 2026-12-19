@@ -306,6 +306,28 @@
   transform: scaleX(1);
 }
 
+/* Subtle horizontal scrolling carousel (compositor-only, pause on hover) */
+@keyframes workbench-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.workbench-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: workbench-marquee 38s linear infinite;
+  will-change: transform;
+}
+
+.workbench-marquee-root:hover .workbench-marquee-track,
+.workbench-marquee-root:focus-within .workbench-marquee-track {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -334,5 +356,12 @@
   }
   .scroll-progress-bar {
     display: none !important;
+  }
+  .workbench-marquee-track {
+    animation: none !important;
+    transform: none !important;
+    will-change: auto !important;
+    flex-wrap: wrap;
+    width: auto;
   }
 }
